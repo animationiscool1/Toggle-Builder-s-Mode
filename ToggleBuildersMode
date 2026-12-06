@@ -1,0 +1,225 @@
+using MelonLoader;
+using UnityEngine;
+using UnityEngine.UI;
+
+[assembly: MelonInfo(typeof(ToggleBuildersMode.Core), "ToggleBuildersMode", "1.0.0", "AnAnimator", null)]
+[assembly: MelonGame("XORWIRE Games", "Chemp Physics")]
+
+namespace ToggleBuildersMode
+{
+    public class Core : MelonMod
+    {
+        // Paths are relative to the "PhysRig" root so inactive objects can still be found.
+        private const string RootName = "PhysRig";
+        private const string TogglePath = "UtilityGun/UI/Canvas/INROOM/Tabs/Tweaks/Options/Builder's Mode";
+        private const string SliderPath = "UtilityGun/UI/Canvas/INROOM/Tabs/Tweaks/Builder's Mode Speed";
+
+        private Toggle _toggle;
+        private Slider _slider;
+        private float _nextSearch;
+
+        // Animation state
+        private float _knob;            // 0 = off, 1 = on (eased toward the game's real state)
+        private float _pulseT = 1f;     // 0..1 click pulse progress (1 = finished)
+        private float _hover;           // row hover amount
+        private float _drag;            // slider handle grow amount
+        private bool _rowHover;
+        private bool _dragging;
+
+        private GUIStyle _title, _sub, _small;
+
+        // Palette
+        private static readonly Color PanelBg = new Color(0.08f, 0.09f, 0.12f, 0.92f);
+        private static readonly Color Accent = new Color(0.30f, 0.80f, 0.56f, 1f);
+        private static readonly Color Off = new Color(0.34f, 0.36f, 0.42f, 1f);
+        private static readonly Color TrackBg = new Color(1f, 1f, 1f, 0.12f);
+
+        public override void OnInitializeMelon()
+        {
+            LoggerInstance.Msg("Initialized.");
+        }
+
+        public override void OnUpdate()
+        {
+            float dt = Time.unscaledDeltaTime;
+
+            // Re-resolve the UI refs if they're missing (scene loads destroy them)
+            if ((_toggle == null || _slider == null) && Time.unscaledTime >= _nextSearch)
+            {
+                _nextSearch = Time.unscaledTime + 1f;
+                Resolve();
+            }
+
+            float target = (_toggle != null && _toggle.isOn) ? 1f : 0f;
+            _knob = Mathf.MoveTowards(_knob, target, dt * 6f);
+            _pulseT = Mathf.Min(1f, _pulseT + dt / 0.35f);
+            _hover = Mathf.MoveTowards(_hover, _rowHover ? 1f : 0f, dt * 8f);
+            _drag = Mathf.MoveTowards(_drag, _dragging ? 1f : 0f, dt * 10f);
+        }
+
+        private void Resolve()
+        {
+            GameObject root = GameObject.Find(RootName);
+            if (root == null) return;
+
+            if (_toggle == null)
+            {
+                Transform t = root.transform.Find(TogglePath);
+                if (t != null)
+                {
+                    _toggle = t.GetComponent<Toggle>();
+                    if (_toggle != null)
+                    {
+                        _knob = _toggle.isOn ? 1f : 0f;
+                        LoggerInstance.Msg("Found Builder's Mode toggle.");
+                    }
+                }
+            }
+
+            if (_slider == null)
+            {
+                Transform s = root.transform.Find(SliderPath);
+                if (s != null)
+                {
+                    _slider = s.GetComponent<Slider>();
+                    if (_slider != null) LoggerInstance.Msg("Found Builder's Mode Speed slider.");
+                }
+            }
+        }
+
+        public override void OnGUI()
+        {
+            EnsureStyles();
+            Event e = Event.current;
+
+            const float W = 260f, H = 124f, M = 18f;
+            Rect panel = new Rect(M, Screen.height - H - M, W, H);
+            Rect row = new Rect(panel.x + 14f, panel.y + 12f, W - 28f, 40f);
+            Rect sw = new Rect(row.xMax - 52f, row.y + 6f, 52f, 28f);
+            Rect track = new Rect(panel.x + 14f, panel.y + 96f, W - 28f, 6f);
+            Rect hit = new Rect(track.x - 6f, track.y - 12f, track.width + 12f, 30f);
+
+            // ---------- Input ----------
+            if (_toggle != null && e.type == EventType.MouseDown && e.button == 0 && row.Contains(e.mousePosition))
+            {
+                _toggle.isOn = !_toggle.isOn;   // fires the game's onValueChanged
+                _pulseT = 0f;
+                e.Use();
+            }
+
+            if (_slider != null)
+            {
+                if (e.type == EventType.MouseDown && e.button == 0 && hit.Contains(e.mousePosition))
+                {
+                    _dragging = true;
+                    SetSlider(track, e.mousePosition.x);
+                    e.Use();
+                }
+                else if (e.type == EventType.MouseDrag && _dragging)
+                {
+                    SetSlider(track, e.mousePosition.x);
+                    e.Use();
+                }
+                else if (e.type == EventType.MouseUp && _dragging)
+                {
+                    _dragging = false;
+                    e.Use();
+                }
+            }
+
+            if (e.type != EventType.Repaint) return;
+
+            // ---------- Drawing ----------
+            _rowHover = row.Contains(e.mousePosition);
+            bool ready = _toggle != null && _slider != null;
+            float a = ready ? 1f : 0.5f;
+            float ease = _knob * _knob * (3f - 2f * _knob);   // smoothstep
+
+            // Shadow + panel + subtle accent edge that fades in with the toggle
+            RR(new Rect(panel.x - 2, panel.y + 2, panel.width + 4, panel.height + 4), new Color(0, 0, 0, 0.35f * a), 16f);
+            RR(panel, WithA(PanelBg, PanelBg.a * a), 14f);
+            RR(new Rect(panel.x, panel.y + 10f, 3f, panel.height - 20f), WithA(Color.Lerp(Off, Accent, ease), a), 2f);
+
+            // Click ripple behind the switch
+            if (_pulseT < 1f)
+            {
+                Rect rip = Scaled(sw, 1f + _pulseT * 0.7f);
+                RR(rip, WithA(Accent, (1f - _pulseT) * 0.30f), rip.height / 2f);
+            }
+
+            // Row hover highlight
+            RR(row, new Color(1f, 1f, 1f, 0.05f * _hover * a), 10f);
+
+            // Labels
+            _title.normal.textColor = new Color(1f, 1f, 1f, a);
+            GUI.Label(new Rect(row.x + 8f, row.y + 2f, 150f, 20f), "Builder's Mode", _title);
+            bool on = _toggle != null && _toggle.isOn;
+            _sub.normal.textColor = WithA(on ? Accent : new Color(0.65f, 0.67f, 0.72f), a);
+            GUI.Label(new Rect(row.x + 8f, row.y + 20f, 150f, 16f),
+                      ready ? (on ? "Enabled" : "Disabled") : "Waiting for UI...", _sub);
+
+            // Switch (pops slightly on click)
+            float pop = 1f + 0.12f * Mathf.Sin(_pulseT * Mathf.PI);
+            Rect swS = Scaled(sw, pop);
+            Color trackCol = Color.Lerp(Off, Accent, ease);
+            trackCol = Color.Lerp(trackCol, Color.white, 0.08f * _hover);
+            RR(swS, WithA(trackCol, a), swS.height / 2f);
+
+            float kd = swS.height - 6f * pop;
+            float kx = Mathf.Lerp(swS.x + 3f * pop, swS.xMax - 3f * pop - kd, ease);
+            RR(new Rect(kx, swS.y + 3f * pop, kd, kd), new Color(1f, 1f, 1f, a), kd / 2f);
+
+            // Divider
+            RR(new Rect(panel.x + 14f, panel.y + 60f, W - 28f, 1f), new Color(1f, 1f, 1f, 0.08f * a), 0f);
+
+            // Slider
+            float min = _slider != null ? _slider.minValue : 0f;
+            float max = _slider != null ? _slider.maxValue : 1f;
+            float val = _slider != null ? _slider.value : 0f;
+            float t = Mathf.Approximately(max, min) ? 0f : Mathf.Clamp01((val - min) / (max - min));
+
+            _small.normal.textColor = new Color(0.75f, 0.77f, 0.82f, a);
+            _small.alignment = TextAnchor.MiddleLeft;
+            GUI.Label(new Rect(panel.x + 14f, panel.y + 66f, 120f, 20f), "Speed", _small);
+            _small.alignment = TextAnchor.MiddleRight;
+            GUI.Label(new Rect(panel.xMax - 134f, panel.y + 66f, 120f, 20f), ready ? val.ToString("F1") : "--", _small);
+
+            RR(track, WithA(TrackBg, TrackBg.a * a), 3f);
+            RR(new Rect(track.x, track.y, Mathf.Max(6f, track.width * t), track.height), WithA(Accent, a), 3f);
+
+            float hd = Mathf.Lerp(14f, 20f, _drag);
+            Rect h = new Rect(track.x + track.width * t - hd / 2f, track.center.y - hd / 2f, hd, hd);
+            if (_drag > 0.01f) RR(Scaled(h, 1.6f), WithA(Accent, 0.18f * _drag), h.height);   // glow while dragging
+            RR(h, new Color(1f, 1f, 1f, a), hd / 2f);
+        }
+
+        // ---------- Helpers ----------
+        private void SetSlider(Rect track, float mouseX)
+        {
+            float t = Mathf.Clamp01((mouseX - track.x) / track.width);
+            _slider.value = Mathf.Lerp(_slider.minValue, _slider.maxValue, t);   // writes m_Value + fires onValueChanged
+        }
+
+        private static void RR(Rect r, Color c, float radius)
+        {
+            radius = Mathf.Clamp(radius, 0f, Mathf.Min(r.width, r.height) / 2f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, c,
+                            Vector4.zero, new Vector4(radius, radius, radius, radius));
+        }
+
+        private static Rect Scaled(Rect r, float s)
+        {
+            return new Rect(r.center.x - r.width * s / 2f, r.center.y - r.height * s / 2f, r.width * s, r.height * s);
+        }
+
+        private static Color WithA(Color c, float a) { return new Color(c.r, c.g, c.b, a); }
+
+        private void EnsureStyles()
+        {
+            if (_title != null) return;
+            _title = new GUIStyle(GUI.skin.label) { fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+            _sub = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft };
+            _small = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+        }
+    }
+}
